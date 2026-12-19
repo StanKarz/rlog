@@ -6,6 +6,9 @@ export interface CaptureLine {
   capturedAt: string;
   thoughts?: string;
   rating?: number;
+  /** Used only when the page's own title or author can't be fetched. */
+  title?: string;
+  author?: string;
 }
 
 export function isValidCapture(value: unknown): value is CaptureLine {
@@ -43,10 +46,11 @@ export function parseInbox(content: string): {
 
 /** Build a schema-valid ReadingEntry from a capture + fetched metadata. */
 export function buildEntry(cap: CaptureLine, meta: Metadata): ReadingEntry {
+  const title = meta.title.trim();
   const entry: ReadingEntry = {
     url: cap.url,
-    title: meta.title.trim(),
-    author: meta.author ? meta.author.trim() : null,
+    title: title === "Untitled" ? cap.title?.trim() || title : title,
+    author: meta.author?.trim() || cap.author?.trim() || null,
     publishedDate: meta.publishedDate ? meta.publishedDate.split("T")[0] : null,
     addedDate: cap.capturedAt.split("T")[0],
   };
