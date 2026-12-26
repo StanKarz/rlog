@@ -1,14 +1,21 @@
 import { runAppleScript } from "@raycast/utils";
 import { Clipboard } from "@raycast/api";
-import { getFirefoxTabs, getFirefoxActiveUrl } from "./firefox";
+import {
+  getFirefoxActiveUrl,
+  getFirefoxTabs,
+  isFirefox,
+  shouldTryFirefoxSession,
+} from "./firefox";
 
 export async function getActiveUrl(): Promise<string | null> {
   console.log("Starting getActiveUrl...");
 
+  let frontmostApp: string | null = null;
+
   // Try to get URL from the frontmost browser
   try {
     // First, detect which browser is currently active
-    const frontmostApp = await runAppleScript(
+    frontmostApp = await runAppleScript(
       'tell application "System Events" to get name of first application process whose frontmost is true',
     );
     console.log("Frontmost app:", frontmostApp);
@@ -35,7 +42,7 @@ export async function getActiveUrl(): Promise<string | null> {
       } catch (e) {
         console.log("Safari error:", e);
       }
-    } else if (frontmostApp === "Firefox") {
+    } else if (isFirefox(frontmostApp)) {
       // Firefox has no AppleScript API for the active tab; read the session store.
       const firefoxUrl = getFirefoxActiveUrl();
       if (firefoxUrl) browserUrl = firefoxUrl;
@@ -54,17 +61,11 @@ export async function getActiveUrl(): Promise<string | null> {
     console.error("Browser detection error:", e);
   }
 
-  // Firefox session fallback: invoking a Raycast command makes Raycast the
-  // frontmost app, so the branch above often never sees Firefox. Reading the
-  // session store works regardless of which app is focused.
-  try {
+  // If we don't know which app was in use, Firefox's session store is still readable.
+  if (shouldTryFirefoxSession(frontmostApp)) {
     const firefoxUrl = getFirefoxActiveUrl();
     console.log("Firefox session fallback URL:", firefoxUrl);
-    if (firefoxUrl && firefoxUrl.startsWith("http")) {
-      return firefoxUrl;
-    }
-  } catch (e) {
-    console.log("Firefox session fallback error:", e);
+    if (firefoxUrl?.startsWith("http")) return firefoxUrl;
   }
 
   // Fallback to Clipboard
@@ -117,7 +118,7 @@ export async function getOpenTabs(): Promise<string[]> {
         .split(",")
         .map((u) => u.trim())
         .filter((u) => u.length > 0);
-    } else if (frontmostApp === "Firefox") {
+    } else if (isFirefox(frontmostApp)) {
       return getFirefoxTabs();
     }
   } catch (e) {

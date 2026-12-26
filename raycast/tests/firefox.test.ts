@@ -9,6 +9,8 @@ import {
   readSessionStore,
   extractTabUrls,
   getActiveTabUrl,
+  isFirefox,
+  shouldTryFirefoxSession,
 } from "../src/utils/firefox";
 
 // ── fixture helpers ───────────────────────────────────────────────────────────
@@ -204,6 +206,52 @@ IsRelative=1
   });
 });
 
+describe("findRecoveryFile with several session stores", () => {
+  test("returns the newest one, not the first in profiles.ini", () => {
+    const dir = makeFirefoxDir(`
+[Profile0]
+Name=release
+Path=Profiles/r.release
+IsRelative=1
+
+[Profile1]
+Name=dev
+Path=Profiles/d.dev
+IsRelative=1
+`);
+    writeSession(dir, "Profiles/r.release", { windows: [] });
+    writeSession(dir, "Profiles/d.dev", { windows: [] });
+    const store = (profile: string) =>
+      path.join(dir, profile, "sessionstore-backups", "recovery.jsonlz4");
+
+    fs.utimesSync(store("Profiles/r.release"), 1000, 1000);
+    fs.utimesSync(store("Profiles/d.dev"), 2000, 2000);
+    expect(findRecoveryFile(dir)).toBe(store("Profiles/d.dev"));
+
+    fs.utimesSync(store("Profiles/r.release"), 3000, 3000);
+    expect(findRecoveryFile(dir)).toBe(store("Profiles/r.release"));
+  });
+});
+
+// ── which app was in use ──────────────────────────────────────────────────────
+
+describe("isFirefox", () => {
+  test("matches the lowercase process name macOS reports", () => {
+    expect(isFirefox("firefox")).toBe(true);
+    expect(isFirefox("Firefox")).toBe(true);
+    expect(isFirefox("Safari")).toBe(false);
+  });
+});
+
+describe("shouldTryFirefoxSession", () => {
+  test("only when the app in use is unknown", () => {
+    expect(shouldTryFirefoxSession(null)).toBe(true);
+    expect(shouldTryFirefoxSession("Raycast")).toBe(true);
+    expect(shouldTryFirefoxSession("Arc")).toBe(false);
+    expect(shouldTryFirefoxSession("Google Chrome")).toBe(false);
+  });
+});
+
 // ── readSessionStore ──────────────────────────────────────────────────────────
 
 describe("readSessionStore", () => {
@@ -272,14 +320,25 @@ describe("extractTabUrls", () => {
     expect(extractTabUrls(session)).toEqual(["https://current.test"]);
   });
 
-  test("skips private-browsing windows entirely", () => {
+  test("reads only the focused window", () => {
+    const session = {
+      selectedWindow: 2,
+      windows: [
+        { tabs: [{ index: 1, entries: [{ url: "https://other.test" }] }] },
+        { tabs: [{ index: 1, entries: [{ url: "https://focused.test" }] }] },
+      ],
+    };
+    expect(extractTabUrls(session)).toEqual(["https://focused.test"]);
+  });
+
+  test("returns nothing when the focused window is private", () => {
     const session = {
       windows: [
         { isPrivate: true, tabs: [{ index: 1, entries: [{ url: "https://secret.test" }] }] },
         { tabs: [{ index: 1, entries: [{ url: "https://public.test" }] }] },
       ],
     };
-    expect(extractTabUrls(session)).toEqual(["https://public.test"]);
+    expect(extractTabUrls(session)).toEqual([]);
   });
 
   test("does not crash on tabs with no entries", () => {

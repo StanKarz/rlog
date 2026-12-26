@@ -20,6 +20,21 @@ interface FirefoxSession {
   selectedWindow?: number; // 1-based index of the focused window
 }
 
+/** macOS reports Firefox's process name in lowercase, unlike Chrome's and Safari's. */
+export function isFirefox(appName: string): boolean {
+  return appName.toLowerCase() === "firefox";
+}
+
+/**
+ * Whether to try Firefox's session store when no browser was read directly.
+ *
+ * Only when the app in use is unknown, because detection failed or Raycast itself was
+ * in front. With any other app in front, Firefox's tab would be an unrelated page.
+ */
+export function shouldTryFirefoxSession(frontmostApp: string | null): boolean {
+  return !frontmostApp || frontmostApp === "Raycast";
+}
+
 /**
  * Resolve candidate profile directories from profiles.ini, best guess first.
  *
@@ -64,20 +79,23 @@ export function getProfileCandidates(firefoxDir: string): string[] {
   return [...preferred, ...fallback];
 }
 
-/** Locate the newest session store among the candidate profiles. */
+/**
+ * Locate the most recently written session store among the candidate profiles.
+ *
+ * A crash can leave a stale store behind in another profile, so the first one found
+ * isn't necessarily the one in use. Ties keep the order of `getProfileCandidates`.
+ */
 export function findRecoveryFile(firefoxDir: string): string | null {
-  for (const candidate of getProfileCandidates(firefoxDir)) {
-    if (!candidate || !fs.existsSync(candidate)) continue;
+  const stores = getProfileCandidates(firefoxDir)
+    .filter(Boolean)
+    .map((profile) =>
+      path.join(profile, "sessionstore-backups", "recovery.jsonlz4"),
+    )
+    .filter((file) => fs.existsSync(file))
+    .map((file) => ({ file, modified: fs.statSync(file).mtimeMs }));
 
-    const recoveryPath = path.join(
-      candidate,
-      "sessionstore-backups",
-      "recovery.jsonlz4",
-    );
-    if (fs.existsSync(recoveryPath)) return recoveryPath;
-  }
-
-  return null;
+  stores.sort((a, b) => b.modified - a.modified);
+  return stores[0]?.file ?? null;
 }
 
 /**
@@ -106,28 +124,31 @@ export function readSessionStore(recoveryPath: string): FirefoxSession | null {
 }
 
 /**
- * Collect the current URL of every open tab in a session.
+ * The focused window, or null if there is none or it is private.
  *
- * Private-browsing windows are skipped defensively. Firefox does not persist
- * private windows to the session store in the first place, so in practice they
- * never reach here — but a fork or future version that did must not leak private
- * URLs into a public reading log. Closed tabs and closed windows (`_closedTabs`,
- * `_closedWindows`) are ignored: only live `window.tabs` are read.
+ * `selectedWindow` is 1-based; the first window is used when it is absent. Firefox
+ * does not write private windows to the session store, so the private check is a
+ * safeguard: a fork that did must not leak those URLs into a public reading log.
+ */
+function getFocusedWindow(session: FirefoxSession): FirefoxWindow | null {
+  const index = (session.selectedWindow || 1) - 1;
+  const window = session.windows[index] ?? session.windows[0];
+  return window && !window.isPrivate ? window : null;
+}
+
+/**
+ * Collect the current URL of every open tab in the focused window.
+ *
+ * Other windows are left out because the window commands promise "all open tabs in
+ * the active window". Closed tabs (`_closedTabs`) are ignored.
  */
 export function extractTabUrls(session: FirefoxSession): string[] {
   const urls: string[] = [];
 
-  for (const window of session.windows) {
-    if (window.isPrivate) continue;
-
-    for (const tab of window.tabs) {
-      // tab.entries is history for that tab; tab.index is the current position (1-based).
-      const activeEntryIndex = (tab.index || 1) - 1;
-      const entry = tab.entries?.[activeEntryIndex];
-      if (entry?.url) {
-        urls.push(entry.url);
-      }
-    }
+  for (const tab of getFocusedWindow(session)?.tabs ?? []) {
+    // tab.entries is history for that tab; tab.index is the current position (1-based).
+    const entry = tab.entries?.[(tab.index || 1) - 1];
+    if (entry?.url) urls.push(entry.url);
   }
 
   return urls;
@@ -161,14 +182,12 @@ export function getFirefoxTabs(): string[] {
 /**
  * The URL of the currently-focused tab within a session.
  *
- * `selectedWindow` (1-based) identifies the focused window; `window.selected`
- * (1-based) the active tab within it. Falls back to the first window if
- * `selectedWindow` is absent. Private windows are never returned.
+ * `window.selected` (1-based) is the active tab within the focused window.
+ * Private windows are never returned.
  */
 export function getActiveTabUrl(session: FirefoxSession): string | null {
-  const windowIndex = (session.selectedWindow || 1) - 1;
-  const window = session.windows[windowIndex] ?? session.windows[0];
-  if (!window || window.isPrivate) return null;
+  const window = getFocusedWindow(session);
+  if (!window) return null;
 
   const tab = window.tabs[(window.selected || 1) - 1];
   const entry = tab?.entries?.[(tab.index || 1) - 1];
