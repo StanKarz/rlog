@@ -17,11 +17,30 @@ describe("title", () => {
     expect(title("From the page")).toBe("From the page");
   });
 
+  it("prefers the captured title to a file name", () => {
+    const fetched = { ...meta, title: "paper_v3", titleIsFilename: true };
+    const title = (extra: object) =>
+      buildEntry(parseInbox(line(extra)).captures[0], fetched).title;
+    expect(title({ title: "A Real Title" })).toBe("A Real Title");
+    expect(title({})).toBe("paper_v3");
+  });
+
   it("stays Untitled when neither is known", () => {
     const { captures } = parseInbox(line({}));
     expect(buildEntry(captures[0], { ...meta, title: "Untitled" }).title).toBe(
       "Untitled",
     );
+  });
+});
+
+describe("values of the wrong type", () => {
+  it("are ignored, and the capture is kept", () => {
+    const { captures } = parseInbox(
+      line({ title: 1984, author: ["A"], thoughts: 5 }),
+    );
+    const entry = buildEntry(captures[0], { ...meta, title: "Untitled" });
+    expect(entry).toMatchObject({ title: "Untitled", author: null });
+    expect(entry.thoughts).toBeUndefined();
   });
 });
 

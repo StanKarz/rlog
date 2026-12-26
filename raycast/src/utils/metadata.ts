@@ -5,6 +5,8 @@ export interface Metadata {
   title: string;
   author: string | null;
   publishedDate: string | null;
+  /** The title is only the file name from the URL, so a captured title is better. */
+  titleIsFilename?: boolean;
 }
 
 function normalizeName(name: string | undefined): string | null {
@@ -56,6 +58,7 @@ export async function fetchMetadata(url: string): Promise<Metadata> {
         title: url.split("/").pop()?.replace(".pdf", "") || "Untitled",
         author: null,
         publishedDate: null,
+        titleIsFilename: true,
       };
     }
 
@@ -65,6 +68,7 @@ export async function fetchMetadata(url: string): Promise<Metadata> {
         title: url.split("/").pop() || "Untitled",
         author: null,
         publishedDate: null,
+        titleIsFilename: true,
       };
     }
 

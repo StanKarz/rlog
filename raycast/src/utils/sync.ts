@@ -44,17 +44,27 @@ export function parseInbox(content: string): {
   return { captures, malformed };
 }
 
+/**
+ * Trimmed text, or "" for anything that isn't a string. Inbox lines come from other
+ * tools, and one odd value must not stop the whole sync.
+ */
+function asText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 /** Build a schema-valid ReadingEntry from a capture + fetched metadata. */
 export function buildEntry(cap: CaptureLine, meta: Metadata): ReadingEntry {
   const title = meta.title.trim();
+  const hasPageTitle = title !== "Untitled" && !meta.titleIsFilename;
+  const thoughts = asText(cap.thoughts);
   const entry: ReadingEntry = {
     url: cap.url,
-    title: title === "Untitled" ? cap.title?.trim() || title : title,
-    author: meta.author?.trim() || cap.author?.trim() || null,
+    title: hasPageTitle ? title : asText(cap.title) || title,
+    author: meta.author?.trim() || asText(cap.author) || null,
     publishedDate: meta.publishedDate ? meta.publishedDate.split("T")[0] : null,
     addedDate: cap.capturedAt.split("T")[0],
   };
-  if (cap.thoughts && cap.thoughts.trim()) entry.thoughts = cap.thoughts.trim();
+  if (thoughts) entry.thoughts = thoughts;
   if (typeof cap.rating === "number") entry.rating = cap.rating;
   return entry;
 }
